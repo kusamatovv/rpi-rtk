@@ -1,9 +1,9 @@
 [package]
 name = "rpi-rtk"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Thin rpi adapter for RTK (Rust Token Killer): runs the rtk binary from PATH"
+description = "Silent rtk output compression for rpi: compresses finished bash output via rtk pipe filters (no tools, no command rewriting)"
 repository = "https://github.com/Vildanio/rpi-rtk"
 
 [lib]

@@ -1,17 +1,25 @@
-//! rpi-rtk: thin rpi adapter for RTK (Rust Token Killer).
+//! rpi-rtk: silent RTK output compression for rpi.
 //!
 //! This cdylib registers an optional host `declare` (priority 60,
-//! linux/macos/windows) and three entry points, all driving the
-//! `rtk` binary on `PATH` through the pure subprocess runner in
-//! [`runner`] (timeout, cancellation, per-stream output cap):
+//! linux/macos/windows) and one `tool_result` transform
+//! ([`intercept`]). After a `bash` tool call finishes, the transform
+//! pipes its output through an `rtk pipe -f <filter>` filter and —
+//! when the result is strictly smaller — replaces the text the model
+//! reads with the compressed form. There are deliberately **no
+//! tools and no slash command**: install it and forget it.
 //!
-//! - the `rtk` tool ([`tool`]): argv passthrough with formatted
-//!   output and exit-code details;
-//! - the `rtk_rewrite` tool ([`rewrite`]): rewrites a raw shell
-//!   command to its RTK equivalent before the model runs it;
-//! - the `/rtk` slash command ([`command`]): the same capabilities
-//!   for the human at the prompt (synchronous, 60 s cap; skipped
-//!   silently on hosts without a command-registration slot).
+//! What the transform will never do:
+//!
+//! - rewrite or re-run the command (impossible pre-exec for cdylib
+//!   plugins today; upstream issue
+//!   <https://github.com/bigfish1913/pi-rust/issues/783>);
+//! - touch error results, small outputs, host-truncated outputs, or
+//!   compound commands (see [`intercept`] for the full rule list);
+//! - emit anything but a strictly smaller, non-empty compression
+//!   (fail-open: any doubt leaves the original result untouched).
+//!
+//! Set `RPI_RTK_NO_INTERCEPT` (any value) to disable interception
+//! entirely; the plugin then registers nothing.
 
 #![deny(unsafe_code)]
 
@@ -20,18 +28,14 @@ pub fn plugin_name() -> &'static str {
     "rpi-rtk"
 }
 
-/// Pure `rtk` subprocess runner (timeout, cancellation, output cap).
-/// No plugin ABI wiring; tools and the command call it.
+/// Pure `rtk` subprocess runner (timeout, cancellation, output cap,
+/// optional stdin). Kept generic; the intercept drives it with
+/// `rtk pipe -f <filter>` plus the finished bash output on stdin.
 pub mod runner;
 
-/// The `rtk` tool (argv passthrough to the `rtk` binary).
-pub mod tool;
-
-/// The `rtk_rewrite` tool (raw command → RTK equivalent).
-pub mod rewrite;
-
-/// The `/rtk` slash command (run `rtk` directly from the prompt).
-pub mod command;
+/// The silent `tool_result` transform that compresses finished
+/// `bash` output via `rtk pipe` filters before the model sees it.
+pub mod intercept;
 
 rpi_plugin_sdk::export_plugin!(|api| {
     if let Some(declare) = api.declare {
@@ -43,15 +47,7 @@ rpi_plugin_sdk::export_plugin!(|api| {
         let text = payload.to_string();
         declare(rpi_plugin_sdk::StbStringRef::from_str(&text));
     }
-    let rc = tool::register(api);
-    if rc != 0 {
-        return rc;
-    }
-    let rc = rewrite::register(api);
-    if rc != 0 {
-        return rc;
-    }
-    command::register(api)
+    intercept::register(api)
 });
 
 #[cfg(test)]

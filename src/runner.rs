@@ -1,7 +1,8 @@
 //! Pure, synchronous runner for the `rtk` subprocess.
 //!
 //! [`run`] spawns the `rtk` binary (resolved through `PATH`, or an explicit
-//! override in [`RunSpec::binary`]) with piped stdout/stderr, polls it to
+//! override in [`RunSpec::binary`]) with piped stdout/stderr (and piped
+//! stdin when [`RunSpec::stdin`] is set, fed by a writer thread), polls it to
 //! completion subject to a timeout and a cooperative cancellation flag, and
 //! caps the captured output at [`RunSpec::max_output_bytes`] per stream.
 //! Output beyond the cap is drained and discarded so a chatty child cannot
@@ -16,7 +17,7 @@
 //! process group while holding a pipe open can still delay the return;
 //! killing the group is the best effort available without job control.
 
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,6 +62,10 @@ pub struct RunSpec {
     /// Maximum bytes captured per output stream (stdout and stderr
     /// separately). Excess bytes are drained and discarded.
     pub max_output_bytes: usize,
+    /// Bytes written to the child's stdin before it is closed (EOF).
+    /// `None` (the default) gives the child `Stdio::null()` — stdin is
+    /// `/dev/null`, so a child that reads stdin sees immediate EOF.
+    pub stdin: Option<Vec<u8>>,
 }
 
 impl RunSpec {
@@ -74,6 +79,7 @@ impl RunSpec {
             cwd: None,
             timeout: DEFAULT_TIMEOUT,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+            stdin: None,
         }
     }
 
@@ -103,6 +109,18 @@ impl RunSpec {
     #[must_use]
     pub fn with_max_output_bytes(mut self, max_output_bytes: usize) -> Self {
         self.max_output_bytes = max_output_bytes;
+        self
+    }
+
+    /// Supplies the child's stdin bytes (default: `Stdio::null()`).
+    /// The bytes are written from a dedicated thread so a payload
+    /// larger than the pipe buffer cannot deadlock against a child
+    /// that is still producing output; the pipe is closed (EOF) when
+    /// the writer finishes — or when the child ends first, in which
+    /// case the writer's write fails and is ignored.
+    #[must_use]
+    pub fn with_stdin(mut self, stdin: impl Into<Vec<u8>>) -> Self {
+        self.stdin = Some(stdin.into());
         self
     }
 }
@@ -140,7 +158,11 @@ pub fn run(spec: &RunSpec, cancelled: &AtomicBool) -> RunOutcome {
     let mut command = Command::new(&spec.binary);
     command
         .args(&spec.argv)
-        .stdin(Stdio::null())
+        .stdin(if spec.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(cwd) = &spec.cwd {
@@ -160,6 +182,23 @@ pub fn run(spec: &RunSpec, cancelled: &AtomicBool) -> RunOutcome {
         Err(err) => return spawn_failed(&spec.binary, err),
     };
     let started = Instant::now();
+
+    // Feed stdin from a writer thread: the payload can exceed the pipe
+    // buffer while the child is still producing output, so writing on
+    // this thread could deadlock. The handle is joined below, after
+    // the child's end is decided — by then the pipe is closed (child
+    // exited or was killed), so a blocked writer fails with EPIPE
+    // instead of hanging, and the join always returns.
+    let stdin_writer = match (&spec.stdin, child.stdin.take()) {
+        (Some(bytes), Some(mut stdin)) => {
+            let bytes = bytes.clone();
+            Some(thread::spawn(move || {
+                let _ = stdin.write_all(&bytes);
+                // Dropping `stdin` here closes the pipe (EOF).
+            }))
+        }
+        _ => None,
+    };
 
     let stdout_reader = child
         .stdout
@@ -197,6 +236,13 @@ pub fn run(spec: &RunSpec, cancelled: &AtomicBool) -> RunOutcome {
             child.wait().ok()
         }
     };
+
+    // The child has exited or been killed and reaped, so its stdin
+    // pipe is closed: joining the writer cannot hang (a still-blocked
+    // write fails with EPIPE once the read end is gone).
+    if let Some(writer) = stdin_writer {
+        let _ = writer.join();
+    }
 
     let output = finish_output(
         join_reader(stdout_reader),
@@ -569,6 +615,89 @@ mod tests {
                 assert!(out.truncated);
                 assert_eq!(out.exit_code, Some(0));
             }
+            other => panic!("expected Completed, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    const CAT_SCRIPT: &str = "#!/bin/sh\ncat\n";
+
+    #[cfg(unix)]
+    #[test]
+    fn stdin_is_delivered_to_child() {
+        let binary = write_fake_rtk("cat-stdin", CAT_SCRIPT);
+        let spec = RunSpec::new(vec!["cat".to_string()])
+            .with_binary(binary)
+            .with_stdin(b"hello-stdin".to_vec());
+        match run(&spec, &AtomicBool::new(false)) {
+            RunOutcome::Completed(out) => {
+                assert_eq!(out.stdout, "hello-stdin");
+                assert_eq!(out.exit_code, Some(0));
+            }
+            other => panic!("expected Completed, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stdin_none_gives_immediate_eof() {
+        // No stdin configured: the child reads /dev/null, so `cat`
+        // exits at once instead of hanging.
+        let binary = write_fake_rtk("cat-eof", CAT_SCRIPT);
+        let spec = RunSpec::new(vec!["cat".to_string()])
+            .with_binary(binary)
+            .with_timeout(Duration::from_secs(10));
+        match run(&spec, &AtomicBool::new(false)) {
+            RunOutcome::Completed(out) => {
+                assert_eq!(out.stdout, "");
+                assert_eq!(out.exit_code, Some(0));
+            }
+            other => panic!("expected Completed, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn large_stdin_does_not_deadlock() {
+        // 300_000 bytes >> the 64 KiB pipe buffer: completing proves
+        // the writer thread feeds stdin while the readers drain stdout.
+        let binary = write_fake_rtk("cat-large", CAT_SCRIPT);
+        let payload = vec![b'a'; 300_000];
+        let spec = RunSpec::new(vec!["cat".to_string()])
+            .with_binary(binary)
+            .with_stdin(payload)
+            .with_max_output_bytes(400_000)
+            .with_timeout(Duration::from_secs(10));
+        match run(&spec, &AtomicBool::new(false)) {
+            RunOutcome::Completed(out) => {
+                assert_eq!(out.stdout.len(), 300_000);
+                assert!(out.stdout.bytes().all(|b| b == b'a'));
+                assert_eq!(out.exit_code, Some(0));
+            }
+            other => panic!("expected Completed, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stdin_writer_unblocks_when_child_exits_early() {
+        // The child never reads stdin and exits immediately: the
+        // writer's blocked write must fail (EPIPE) and run() must
+        // return promptly instead of hanging on the join.
+        let binary = write_fake_rtk("exit-early", "#!/bin/sh\nexit 0\n");
+        let spec = RunSpec::new(vec!["cat".to_string()])
+            .with_binary(binary)
+            .with_stdin(vec![b'x'; 300_000])
+            .with_timeout(Duration::from_secs(10));
+        let started = Instant::now();
+        let outcome = run(&spec, &AtomicBool::new(false));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "elapsed: {:?}",
+            started.elapsed()
+        );
+        match outcome {
+            RunOutcome::Completed(out) => assert_eq!(out.exit_code, Some(0)),
             other => panic!("expected Completed, got {other:?}"),
         }
     }
