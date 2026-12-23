@@ -1,0 +1,279 @@
+name: Release
+
+# Prebuilt extension archives + rpi-extension.json release manifest.
+# Triggered per package tag: rpi-rtk-v<version> (e.g. rpi-rtk-v0.1.0).
+# Archives are uploaded first; the manifest is uploaded last (the host reads
+# it only once it is present and complete).
+
+on:
+  push:
+    tags: ["rpi-rtk-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            format: zip
+            lib_name: rpi_rtk.dll
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            format: tar.gz
+            lib_name: librpi_rtk.so
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            format: tar.gz
+            lib_name: librpi_rtk.so
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            format: tar.gz
+            lib_name: librpi_rtk.dylib
+          - os: macos-15
+            target: aarch64-apple-darwin
+            format: tar.gz
+            lib_name: librpi_rtk.dylib
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            format: tar.gz
+            lib_name: librpi_rtk.so
+            rustflags: "-C target-feature=-crt-static"
+            container:
+              image: messense/rust-musl-cross:x86_64-musl
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Extract version from tag
+        id: version
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#rpi-rtk-v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        if: matrix.target != 'x86_64-unknown-linux-musl'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # The musl cross container ships its own rustup/cargo.
+      - name: Add musl target (container toolchain)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Build release library
+        shell: bash
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Verify exported plugin symbol
+        shell: bash
+        run: grep -a -q rpi_plugin_register "target/${{ matrix.target }}/release/${{ matrix.lib_name }}"
+
+      - name: Package archive and target fragment
+        id: package
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          FORMAT: ${{ matrix.format }}
+          LIB_NAME: ${{ matrix.lib_name }}
+        run: |
+          set -euo pipefail
+          lib="target/$TARGET/release/$LIB_NAME"
+          if [ "$FORMAT" = "zip" ]; then
+            archive="rpi-rtk-$VERSION-$TARGET.zip"
+          else
+            archive="rpi-rtk-$VERSION-$TARGET.tar.gz"
+          fi
+          rm -rf pkg
+          mkdir -p pkg targets
+          cp "$lib" "pkg/$LIB_NAME"
+          # Flat archive: the library sits at the archive root.
+          if [ "$FORMAT" = "zip" ]; then
+            if command -v zip >/dev/null 2>&1; then
+              (cd pkg && zip -q "../$archive" "$LIB_NAME")
+            else
+              (cd pkg && python -m zipfile -c "../$archive" "$LIB_NAME")
+            fi
+          else
+            tar -czf "$archive" -C pkg "$LIB_NAME"
+          fi
+          sha256_of() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$1" | awk '{print $1}'
+            else
+              shasum -a 256 "$1" | awk '{print $1}'
+            fi
+          }
+          size_of() {
+            if stat -c%s "$1" >/dev/null 2>&1; then
+              stat -c%s "$1"
+            else
+              stat -f%z "$1"
+            fi
+          }
+          printf '{"target":"%s","format":"%s","size":%s,"sha256":"%s","library":{"path":"%s","sha256":"%s"}}\n' \
+            "$TARGET" "$FORMAT" "$(size_of "$archive")" "$(sha256_of "$archive")" \
+            "$LIB_NAME" "$(sha256_of "$lib")" > "targets/$TARGET.json"
+          ls -l "$archive" "targets/$TARGET.json"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpi-rtk-${{ steps.version.outputs.version }}-${{ matrix.target }}
+          path: |
+            ${{ steps.package.outputs.archive }}
+            targets/${{ matrix.target }}.json
+          if-no-files-found: error
+
+  manifest:
+    name: Assemble and publish release manifest
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Extract version from tag
+        id: version
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#rpi-rtk-v}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve tagged commit
+        id: source
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-list -n 1 "$TAG" || git rev-parse HEAD)"
+          echo "source_commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Assemble rpi-extension.json release manifest
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.source_commit }}
+        run: |
+          python3 - <<'PY'
+          import glob
+          import json
+          import os
+          import re
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          commit = os.environ["SOURCE_COMMIT"]
+          assert re.fullmatch(r"[0-9a-f]{40}", commit), commit
+
+          expected = [
+              "x86_64-pc-windows-msvc",
+              "x86_64-unknown-linux-gnu",
+              "aarch64-unknown-linux-gnu",
+              "x86_64-unknown-linux-musl",
+              "x86_64-apple-darwin",
+              "aarch64-apple-darwin",
+          ]
+          sha256_re = re.compile(r"[0-9a-f]{64}")
+          fragments = {}
+          for path in glob.glob("artifacts/**/targets/*.json", recursive=True):
+              frag = json.load(open(path, encoding="utf-8"))
+              fragments[frag["target"]] = frag
+          assert set(fragments) == set(expected), sorted(fragments)
+
+          targets = {}
+          for target in expected:
+              frag = fragments[target]
+              fmt = frag["format"]
+              ext = "zip" if fmt == "zip" else "tar.gz"
+              archive = "rpi-rtk-{}-{}.{}".format(version, target, ext)
+              assert glob.glob("artifacts/**/{}".format(archive), recursive=True), archive
+              assert sha256_re.fullmatch(frag["sha256"]), frag
+              assert sha256_re.fullmatch(frag["library"]["sha256"]), frag
+              assert isinstance(frag["size"], int) and frag["size"] > 0, frag
+              targets[target] = {
+                  "url": "https://github.com/Vildanio/rpi-rtk/releases/download/{}/{}".format(tag, archive),
+                  "format": fmt,
+                  "size": frag["size"],
+                  "sha256": frag["sha256"],
+                  "library": {
+                      "path": frag["library"]["path"],
+                      "sha256": frag["library"]["sha256"],
+                  },
+              }
+
+          manifest = {
+              "schema_version": 1,
+              "name": "rpi-rtk",
+              "version": version,
+              "repository": "https://github.com/Vildanio/rpi-rtk",
+              "tag": tag,
+              "source_commit": commit,
+              "sdk": {"version": "1.4.0", "plugin_abi": 4},
+              "targets": targets,
+          }
+          with open("rpi-extension.json", "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, indent=2)
+              fh.write("\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Create release and upload archives
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: rpi-rtk ${{ steps.version.outputs.version }}
+          files: |
+            artifacts/**/*.zip
+            artifacts/**/*.tar.gz
+          fail_on_unmatched_files: true
+
+      # Manifest goes last: hosts must never see a manifest whose archives
+      # are not uploaded yet. --clobber keeps re-runs idempotent.
+      - name: Upload release manifest last
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: gh release upload "$TAG" rpi-extension.json --clobber
+
+      - name: Verify release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json assets --jq '.assets[].name' | tee assets.txt
+          grep -qx 'rpi-extension.json' assets.txt
+          test "$(grep -c '^rpi-rtk-' assets.txt)" -eq 6
