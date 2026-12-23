@@ -1,19 +1,62 @@
 # rpi-rtk
 
-A thin [rpi](https://github.com/pi-rust/rpi) native extension that wraps the
-[RTK](https://github.com/rtk-ai/rtk) (Rust Token Killer) binary. RTK compresses
-command output so that LLM agents consume fewer context tokens. This extension
-exposes that binary to an rpi session as tools and a slash command — it does
-**not** bundle `rtk` itself.
+A silent [rpi](https://github.com/bigfish1913/pi-rust) native extension that
+compresses `bash` tool output with
+[RTK (Rust Token Killer)](https://github.com/rtk-ai/rtk) filters before the
+model reads it — **install it and forget it**. It registers no tools and no
+commands: the model keeps calling ordinary `bash` commands exactly as before.
+This extension does **not** bundle `rtk` itself.
 
-## What it is
+## How it works
 
-- A Rust `cdylib` extension built against `rpi-plugin-sdk` 1.4.0.
-- It spawns the locally installed `rtk` binary found on your `PATH` and returns
-  its output to the agent (or to you at the prompt).
-- It does **not** intercept or rewrite your other tool calls automatically —
-  rewriting is opt-in through the `rtk_rewrite` tool / `/rtk rewrite` command.
-- It writes no files of its own, keeps no state, and has no configuration.
+The extension registers one `tool_result` transform. After each `bash` call
+finishes, the host offers the finished result to the transform, which pipes
+the output text through the matching `rtk pipe -f <filter>` filter and — only
+when the result is strictly smaller — hands the compressed text to the model
+instead. The command itself is **never modified and never re-run**.
+
+Filters are chosen by the command's first tokens (e.g. `cargo test` →
+`cargo-test`, `git log` → `git-log`, `grep` → `grep`, `pytest` → `pytest`,
+`go test` → `go-test`, `tsc` → `tsc`, …). A merged `rtkCompressed` key in the
+result details records the filter used and the original/compressed byte
+counts.
+
+### What is skipped (fail-open)
+
+The original output is delivered untouched when any of these is true:
+
+- the result is an error (`isError`, e.g. nonzero exit) — failure output is
+  never compressed;
+- the output is small (under 2 KiB **and** under 30 lines);
+- the command is compound or shell-shaped (`&&`, `||`, `;`, `|`, `$(…)`,
+  backticks, redirects) — a per-command filter cannot describe such output;
+- the command already starts with `rtk ` (already compressed);
+- the host truncated the output (details carry a truncation notice with a
+  full-output file path — compressing that would corrupt it);
+- no pipe filter is known for the command;
+- `rtk` is missing, the filter fails or times out, or the compressed form is
+  not strictly smaller than the original (**never worse**).
+
+### Kill switch
+
+Set `RPI_RTK_NO_INTERCEPT` (any value) in the environment and the extension
+registers nothing at all.
+
+## Limitation: no pre-execution rewrite (yet)
+
+In Claude Code, Pi and OpenCode, RTK rewrites the command *before* it runs
+(`git status` → `rtk git status`) via a PreToolUse hook / mutation of the
+tool-call input, which also enables full fidelity filters. rpi plugins
+cannot do this today: the host's internal `before_tool_call` hook can
+replace arguments, but the plugin bridge for `ToolCall` events only honors
+veto/continue and discards replacement arguments. Until that changes, this
+extension performs **post-execution compression only** with the smaller
+`rtk pipe` filter set and without RTK's recall recovery.
+
+Tracking issue: <https://github.com/bigfish1913/pi-rust/issues/783>
+("Plugin ABI: allow ToolCall handlers to replace tool arguments"). When it
+lands, rpi-rtk will switch to pre-execution rewriting like the Claude Code
+and Pi integrations.
 
 ## Requirements
 
@@ -24,6 +67,10 @@ Install `rtk` first, from the [RTK repository](https://github.com/rtk-ai/rtk)
 ```sh
 rtk --version
 ```
+
+The extension only *reads* from `rtk` (`pipe` mode); if `rtk` is not found,
+bash results are delivered uncompressed (fail-open, same as before installing
+the extension).
 
 ## Install
 
@@ -42,80 +89,37 @@ cd rpi-rtk
 rpi install --path . --locked
 ```
 
-## Tools
+Restart rpi after installing. There is nothing to configure and nothing new
+to call: run any session as usual.
 
-### `rtk`
-
-Runs `rtk` with an explicit argv array — no shell involved.
-
-Parameters:
-
-- `argv` (array of strings, required): arguments passed to `rtk`, e.g.
-  `["ls", "-la"]` runs `rtk ls -la`.
-- `cwd` (string, optional): working directory for the child process.
-- `timeoutSeconds` (number, optional): clamped to 1–600 seconds, default 120.
-- Output is capped at 200 KB per stream (stdout and stderr separately); output
-  beyond the cap is truncated.
-
-Result details include `exitCode`, `truncated`, `timedOut`, and `cancelled`.
-If `rtk` cannot be found on `PATH`, the tool returns an error explaining that
-`rtk` is not installed and how to install it.
-
-### `rtk_rewrite`
-
-Takes a shell `command` string and returns the rewritten command produced by
-`rtk rewrite`. Typical usage: ask the agent to rewrite a command with
-`rtk_rewrite` **before** running it through a shell tool, then run the
-rewritten command.
-
-Exit-code mapping from `rtk rewrite`:
-
-- `0` / `3`: rewritten — details include `rewritten` and `rewrittenApplied`.
-- `1`: unchanged — the command needs no rewrite.
-- `2`: denied — reported as a tool error.
-
-## Command
-
-- `/rtk <args...>` — run `rtk` with the given arguments and show the output.
-- `/rtk gain` — show RTK token-savings statistics (`rtk gain`).
-- `/rtk rewrite <command>` — print the rewritten form of a shell command.
-- `/rtk` with no arguments — show usage help.
-
-The interactive command is synchronous and capped at a fixed 60-second
-timeout. Arguments are tokenized with quote awareness, so
-`/rtk git commit -m "hello world"` keeps `hello world` as one argument.
-
-## Behavior, permissions, and security
-
-- The extension executes the local `rtk` binary with **your** user privileges —
-  the same trust level as the built-in shell/bash tool. Only install and run
-  extensions whose behavior you trust; review the source before enabling.
-- The extension itself makes no network requests. Note that `rtk` subcommands
-  may perform their own network calls (for example `rtk gh ...` or `rtk wget ...`)
-  exactly as running them in a shell would.
-- The extension writes no files; any files created are a side effect of the
-  `rtk` subcommand you/your agent invoked.
-- There is no persistence, configuration file, or background activity. Each
-  call is a short-lived child process that is killed on timeout or cancellation.
-
-### Uninstall
+## Uninstall
 
 ```sh
 rpi uninstall rpi-rtk
 ```
 
+## Behavior / permissions
+
+- The extension executes the local `rtk` binary (found on `PATH`) with the
+  current user's privileges — the same trust level as the `bash` tool itself.
+- It makes no network calls itself; `rtk pipe` filters are purely local text
+  transforms. (RTK subcommands you run through `bash` behave as they always
+  did.)
+- It writes no files, keeps no state, and reads no configuration beyond the
+  `RPI_RTK_NO_INTERCEPT` kill switch.
+
 ## Development
 
 ```sh
 cargo fmt --check
-cargo clippy --locked --all-targets --no-deps -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-For a local smoke test inside rpi, use the development loader (`rpi dev-local`)
-pointed at the built library / this repository, then try `/rtk gain` and a
-`rtk_rewrite` call.
+Local debugging: build the crate and load the cdylib explicitly, e.g.
+`rpi --mode rpc --local-only --extension target/debug/librpi_rtk.so`, or use
+`rpi dev-local` inside the repository.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT

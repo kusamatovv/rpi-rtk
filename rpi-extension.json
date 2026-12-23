@@ -1,8 +1,8 @@
 {
   "name": "rpi-rtk",
-  "description": "通过调用 PATH 中的 rtk 二进制，为 rpi 提供压缩命令输出的 rtk 与 rtk_rewrite 工具和 /rtk 命令，帮助节省上下文 token。",
-  "descriptionEn": "Call the rtk binary from PATH through rtk and rtk_rewrite tools plus a /rtk command that compress command output to save context tokens.",
-  "version": "0.1.0",
+  "description": "通过 RTK pipe 过滤器静默压缩 bash 工具输出后再交给模型，无需新工具，装好即忘。",
+  "descriptionEn": "Silently compress bash tool output with RTK pipe filters before the model reads it; no new tools, install it and forget it.",
+  "version": "0.2.0",
   "type": "extension",
   "license": "MIT",
   "targets": ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-apple-darwin", "aarch64-apple-darwin"]
