@@ -89,10 +89,9 @@ impl RewriteDrive {
     /// A drive whose worker has not been spawned yet; the first poll
     /// that finds it unstarted spawns the worker (normally `execute`
     /// spawns immediately, so this is a fallback and a test seam).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "lazy-spawn fallback; exercised by tests")
-    )]
+    // Production paths spawn immediately in `execute`; this constructor
+    // backs the lazy-spawn fallback in `poll` and is exercised by tests.
+    #[allow(dead_code)]
     fn pending(spec: RunSpec, original: String) -> Self {
         Self {
             spec: Some(spec),
@@ -474,6 +473,7 @@ mod tests {
     use crate::tool::{BINARY_OVERRIDE, BINARY_TEST_LOCK};
     use rpi_plugin_sdk::callbacks::Step;
     use serde_json::{json, Value};
+    #[cfg(unix)]
     use std::fs;
     use std::path::PathBuf;
     use std::sync::MutexGuard;

@@ -109,10 +109,9 @@ impl RtkDrive {
     /// A drive whose worker has not been spawned yet; the first poll
     /// that finds it unstarted spawns the worker (normally `execute`
     /// spawns immediately, so this is a fallback and a test seam).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "lazy-spawn fallback; exercised by tests")
-    )]
+    // Production paths spawn immediately in `execute`; this constructor
+    // backs the lazy-spawn fallback in `poll` and is exercised by tests.
+    #[allow(dead_code)]
     fn pending(spec: RunSpec) -> Self {
         Self {
             spec: Some(spec),
@@ -490,6 +489,7 @@ extern "C" fn rtk_destroy(handle: StepHandle) {
 mod tests {
     use super::*;
     use rpi_plugin_sdk::callbacks::Step;
+    #[cfg(unix)]
     use std::fs;
     use std::sync::MutexGuard;
 

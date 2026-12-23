@@ -346,8 +346,11 @@ mod kill {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::fs;
+    #[cfg(unix)]
     use std::sync::Arc;
+    #[cfg(unix)]
     use std::thread;
 
     #[test]
