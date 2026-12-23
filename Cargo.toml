@@ -1,0 +1,17 @@
+[package]
+name = "rpi-rtk"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Thin rpi adapter for RTK (Rust Token Killer): runs the rtk binary from PATH"
+repository = "https://github.com/Vildanio/rpi-rtk"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rpi-plugin-sdk = "1.4.0"
+serde_json = "1"
+
+[package.metadata.rpi.prebuilt]
+supported-targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-apple-darwin", "aarch64-apple-darwin"]
