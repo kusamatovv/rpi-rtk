@@ -11,6 +11,10 @@ pub fn plugin_name() -> &'static str {
     "rpi-rtk"
 }
 
+/// Pure `rtk` subprocess runner (timeout, cancellation, output cap).
+/// No plugin ABI wiring yet; tools and commands arrive in later stages.
+pub mod runner;
+
 rpi_plugin_sdk::export_plugin!(|api| {
     if let Some(declare) = api.declare {
         let payload = serde_json::json!({
