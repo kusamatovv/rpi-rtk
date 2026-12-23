@@ -62,8 +62,24 @@ const POLL_INTERVAL: Duration = Duration::from_millis(15);
 /// `None` (the production state) means plain `"rtk"`.
 pub(crate) static BINARY_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// Current binary override, if any. Shared by the `rtk` tool, the
+/// `rtk_rewrite` tool, and the `/rtk` command so all three execute the
+/// same binary.
+pub(crate) fn binary_override() -> Option<PathBuf> {
+    BINARY_OVERRIDE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Serializes tests that consult [`BINARY_OVERRIDE`] (in this module
+/// and in `rewrite`) so the parallel test runner cannot race a fake
+/// binary into another test's run.
+#[cfg(test)]
+pub(crate) static BINARY_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 /// Shared slot the worker thread writes its outcome into.
-type OutcomeSlot = Arc<Mutex<Option<RunOutcome>>>;
+pub(crate) type OutcomeSlot = Arc<Mutex<Option<RunOutcome>>>;
 
 /// One in-flight `rtk` execution, owned by [`RTK_DRIVES`].
 struct RtkDrive {
@@ -259,11 +275,7 @@ fn build_spec(params: &Value) -> Result<RunSpec, String> {
     if let Some(cwd) = cwd {
         spec = spec.with_cwd(cwd);
     }
-    if let Some(binary) = BINARY_OVERRIDE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
-    {
+    if let Some(binary) = binary_override() {
         spec = spec.with_binary(binary);
     }
     Ok(spec)
@@ -274,7 +286,7 @@ fn build_spec(params: &Value) -> Result<RunSpec, String> {
 /// `JoinHandle` is dropped on purpose: destroy must never block on (or
 /// hang joining) a worker — `slot` is an `Arc`, so the thread can
 /// safely finish into it after the drive is gone.
-fn start_worker(spec: RunSpec, cancelled: Arc<AtomicBool>, slot: OutcomeSlot) {
+pub(crate) fn start_worker(spec: RunSpec, cancelled: Arc<AtomicBool>, slot: OutcomeSlot) {
     thread::spawn(move || {
         let outcome = runner::run(&spec, &cancelled);
         let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -285,7 +297,7 @@ fn start_worker(spec: RunSpec, cancelled: Arc<AtomicBool>, slot: OutcomeSlot) {
 /// Formats captured output for the model: stdout, then a `[stderr]`
 /// section when non-empty, then a footer line, then a truncation
 /// notice when the runner discarded output past the cap.
-fn format_output(
+pub(crate) fn format_output(
     out: &Output,
     timed_out: bool,
     cancelled: bool,
@@ -485,10 +497,9 @@ mod tests {
     // Helpers
     // ------------------------------------------------------------------
 
-    /// Serializes tests that consult `BINARY_OVERRIDE` (via
-    /// `build_spec`, `execute`, or the guard below) so the parallel
-    /// test runner cannot race a fake binary into another test's run.
-    static BINARY_TEST_LOCK: Mutex<()> = Mutex::new(());
+    // `BINARY_TEST_LOCK` is the module-level shared lock (see its
+    // definition): the `rtk_rewrite` tests consult the same
+    // `BINARY_OVERRIDE`, so one lock must serialize both suites.
 
     fn binary_lock() -> MutexGuard<'static, ()> {
         BINARY_TEST_LOCK

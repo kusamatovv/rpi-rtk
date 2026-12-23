@@ -1,10 +1,17 @@
 //! rpi-rtk: thin rpi adapter for RTK (Rust Token Killer).
 //!
 //! This cdylib registers an optional host `declare` (priority 60,
-//! linux/macos/windows) and the `rtk` tool: an argv passthrough to the
-//! `rtk` binary on `PATH`, run through the pure subprocess runner in
-//! [`runner`] with timeout, cancellation, and a per-stream output cap.
-//! The `/rtk` command arrives in a later stage.
+//! linux/macos/windows) and three entry points, all driving the
+//! `rtk` binary on `PATH` through the pure subprocess runner in
+//! [`runner`] (timeout, cancellation, per-stream output cap):
+//!
+//! - the `rtk` tool ([`tool`]): argv passthrough with formatted
+//!   output and exit-code details;
+//! - the `rtk_rewrite` tool ([`rewrite`]): rewrites a raw shell
+//!   command to its RTK equivalent before the model runs it;
+//! - the `/rtk` slash command ([`command`]): the same capabilities
+//!   for the human at the prompt (synchronous, 60 s cap; skipped
+//!   silently on hosts without a command-registration slot).
 
 #![deny(unsafe_code)]
 
@@ -14,11 +21,17 @@ pub fn plugin_name() -> &'static str {
 }
 
 /// Pure `rtk` subprocess runner (timeout, cancellation, output cap).
-/// No plugin ABI wiring yet; tools and commands arrive in later stages.
+/// No plugin ABI wiring; tools and the command call it.
 pub mod runner;
 
 /// The `rtk` tool (argv passthrough to the `rtk` binary).
 pub mod tool;
+
+/// The `rtk_rewrite` tool (raw command → RTK equivalent).
+pub mod rewrite;
+
+/// The `/rtk` slash command (run `rtk` directly from the prompt).
+pub mod command;
 
 rpi_plugin_sdk::export_plugin!(|api| {
     if let Some(declare) = api.declare {
@@ -30,7 +43,15 @@ rpi_plugin_sdk::export_plugin!(|api| {
         let text = payload.to_string();
         declare(rpi_plugin_sdk::StbStringRef::from_str(&text));
     }
-    tool::register(api)
+    let rc = tool::register(api);
+    if rc != 0 {
+        return rc;
+    }
+    let rc = rewrite::register(api);
+    if rc != 0 {
+        return rc;
+    }
+    command::register(api)
 });
 
 #[cfg(test)]
