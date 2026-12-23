@@ -150,7 +150,12 @@ pub fn run(spec: &RunSpec, cancelled: &AtomicBool) -> RunOutcome {
     #[cfg(unix)]
     command.process_group(0);
 
-    let mut child = match command.spawn() {
+    // A just-(re)written executable can briefly fail exec with ETXTBSY
+    // ("Text file busy") while the kernel still sees it as open for
+    // writing — common when a replaced binary (or a test fake) is spawned
+    // immediately after being written. Retry a bounded number of times
+    // with a short backoff before reporting the spawn failure.
+    let mut child = match spawn_with_retry(&mut command) {
         Ok(child) => child,
         Err(err) => return spawn_failed(&spec.binary, err),
     };
@@ -203,6 +208,26 @@ pub fn run(spec: &RunSpec, cancelled: &AtomicBool) -> RunOutcome {
         End::Exited(_) => RunOutcome::Completed(output),
         End::TimedOut => RunOutcome::TimedOut { partial: output },
         End::Cancelled => RunOutcome::Cancelled { partial: output },
+    }
+}
+
+/// Spawns `command`, retrying briefly when the kernel reports
+/// `ExecutableFileBusy` (ETXTBSY): the target was likely just written and
+/// is momentarily still open for writing somewhere. Any other error is
+/// returned immediately; the last busy error is returned after the final
+/// attempt.
+fn spawn_with_retry(command: &mut Command) -> std::io::Result<std::process::Child> {
+    const ATTEMPTS: usize = 6;
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) if err.kind() == ErrorKind::ExecutableFileBusy && attempt < ATTEMPTS => {
+                thread::sleep(Duration::from_millis(5 * attempt as u64));
+            }
+            Err(err) => return Err(err),
+        }
     }
 }
 
@@ -407,12 +432,23 @@ mod tests {
     #[cfg(unix)]
     fn write_fake_rtk(test_name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
+        // A fresh, never-reused directory per call. Tests run in parallel
+        // threads and successive `cargo test` invocations can recycle the
+        // same pid, so a deterministic name lets one run collide with a
+        // still-executing script from another (spawn then fails with
+        // ETXTBSY, "Text file busy"). Leftover dirs are reclaimed by the
+        // OS tempdir sweeper; uniqueness matters more than tidiness here.
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
         let dir = std::env::temp_dir().join(format!(
-            "rpi-rtk-runner-test-{}-{test_name}",
+            "rpi-rtk-runner-test-{}-{seq}-{nanos}-{test_name}",
             std::process::id()
         ));
-        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create fake rtk dir");
         let path = dir.join("fake-rtk");
         fs::write(&path, body).expect("write fake rtk");
@@ -546,7 +582,9 @@ mod tests {
             .with_cwd(dir.clone());
         match run(&spec, &AtomicBool::new(false)) {
             RunOutcome::Completed(out) => {
-                let printed = fs::canonicalize(out.stdout.trim()).expect("canonical printed cwd");
+                let printed = fs::canonicalize(out.stdout.trim()).unwrap_or_else(|e| {
+                    panic!("stdout={:?} exit={:?} err={e}", out.stdout, out.exit_code)
+                });
                 let expected = fs::canonicalize(&dir).expect("canonical cwd dir");
                 assert_eq!(printed, expected);
             }
