@@ -38,7 +38,7 @@ jobs:
             target: x86_64-apple-darwin
             format: tar.gz
             lib_name: librpi_rtk.dylib
-          - os: macos-15
+          - os: macos-latest
             target: aarch64-apple-darwin
             format: tar.gz
             lib_name: librpi_rtk.dylib
