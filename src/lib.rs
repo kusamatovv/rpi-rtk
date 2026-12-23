@@ -1,8 +1,10 @@
 //! rpi-rtk: thin rpi adapter for RTK (Rust Token Killer).
 //!
-//! Stage 1 scaffold: this cdylib registers nothing yet except an optional
-//! host `declare` (priority 60, linux/macos/windows). Tools, the `/rtk`
-//! command, and the `rtk` subprocess runner arrive in later stages.
+//! This cdylib registers an optional host `declare` (priority 60,
+//! linux/macos/windows) and the `rtk` tool: an argv passthrough to the
+//! `rtk` binary on `PATH`, run through the pure subprocess runner in
+//! [`runner`] with timeout, cancellation, and a per-stream output cap.
+//! The `/rtk` command arrives in a later stage.
 
 #![deny(unsafe_code)]
 
@@ -15,6 +17,9 @@ pub fn plugin_name() -> &'static str {
 /// No plugin ABI wiring yet; tools and commands arrive in later stages.
 pub mod runner;
 
+/// The `rtk` tool (argv passthrough to the `rtk` binary).
+pub mod tool;
+
 rpi_plugin_sdk::export_plugin!(|api| {
     if let Some(declare) = api.declare {
         let payload = serde_json::json!({
@@ -25,7 +30,7 @@ rpi_plugin_sdk::export_plugin!(|api| {
         let text = payload.to_string();
         declare(rpi_plugin_sdk::StbStringRef::from_str(&text));
     }
-    0
+    tool::register(api)
 });
 
 #[cfg(test)]
