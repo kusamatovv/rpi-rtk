@@ -15,11 +15,15 @@ the output text through the matching `rtk pipe -f <filter>` filter and — only
 when the result is strictly smaller — hands the compressed text to the model
 instead. The command itself is **never modified and never re-run**.
 
-Filters are chosen by the command's first tokens (e.g. `cargo test` →
-`cargo-test`, `git log` → `git-log`, `grep` → `grep`, `pytest` → `pytest`,
-`go test` → `go-test`, `tsc` → `tsc`, …). A merged `rtkCompressed` key in the
-result details records the filter used and the original/compressed byte
-counts.
+Filters are chosen by the command's first tokens (leading `KEY=value`
+environment assignments are skipped), e.g. `cargo test` → `cargo-test`,
+`git log`/`git diff`/`git status` → `git-log`/`git-diff`/`git-status`,
+`grep`/`rg`/`find`/`fd`, `pytest` (also `python3 -m pytest`), `go test`/
+`go build`, `ctest`, `tsc`, `vitest`, `mypy`, `ruff check`/`ruff format`,
+`sqlfluff lint`, `prettier`, `phpunit`, `pest`, `phpstan`, `pint`, `ecs`.
+Commands without a known pipe filter (e.g. `ls`, `cargo build`, `jest`) pass
+through untouched. A merged `rtkCompressed` key in the result details
+records the filter used and the original/compressed byte counts.
 
 ### What is skipped (fail-open)
 
@@ -31,11 +35,14 @@ The original output is delivered untouched when any of these is true:
 - the command is compound or shell-shaped (`&&`, `||`, `;`, `|`, `$(…)`,
   backticks, redirects) — a per-command filter cannot describe such output;
 - the command already starts with `rtk ` (already compressed);
-- the host truncated the output (details carry a truncation notice with a
-  full-output file path — compressing that would corrupt it);
+- the host truncated the output (`details.truncation` is present, or the text
+  carries a `[Showing lines … Full output: …]` suffix — compressing that
+  would corrupt the notice and its file path);
 - no pipe filter is known for the command;
+- the result contains non-text blocks (e.g. images) or malformed envelopes;
+- `details` is present but not a JSON object (nothing safe to merge into);
 - `rtk` is missing, the filter fails or times out, or the compressed form is
-  not strictly smaller than the original (**never worse**).
+  empty or not strictly smaller than the original (**never worse**).
 
 ### Kill switch
 
@@ -51,7 +58,10 @@ cannot do this today: the host's internal `before_tool_call` hook can
 replace arguments, but the plugin bridge for `ToolCall` events only honors
 veto/continue and discards replacement arguments. Until that changes, this
 extension performs **post-execution compression only** with the smaller
-`rtk pipe` filter set and without RTK's recall recovery.
+`rtk pipe` filter set. Note that `rtk pipe` is a pure post-processor: unlike
+pre-exec `rtk <cmd>` runs, its output carries no `rtk recall` recovery
+pointer for elided lines, which is another reason thresholds and the
+never-worse rule above are conservative.
 
 Tracking issue: <https://github.com/bigfish1913/pi-rust/issues/783>
 ("Plugin ABI: allow ToolCall handlers to replace tool arguments"). When it

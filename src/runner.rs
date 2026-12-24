@@ -9,8 +9,9 @@
 //! deadlock on a full pipe.
 //!
 //! This module performs no plugin registration and knows nothing about the
-//! rpi host: later stages call it from a worker thread. [`run`] itself
-//! blocks the calling thread until the child exits, times out, or is
+//! rpi host: the silent `tool_result` transform in [`crate::intercept`]
+//! calls it on a host blocking thread with `rtk pipe -f <filter>`. [`run`]
+//! itself blocks the calling thread until the child exits, times out, or is
 //! cancelled. On timeout/cancellation the child — and, on Unix, its whole
 //! process group — is killed so descendants that inherited the output pipes
 //! cannot keep the reader threads blocked. A descendant that escapes the
