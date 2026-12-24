@@ -222,7 +222,7 @@ jobs:
               assert sha256_re.fullmatch(frag["library"]["sha256"]), frag
               assert isinstance(frag["size"], int) and frag["size"] > 0, frag
               targets[target] = {
-                  "url": "https://github.com/Vildanio/rpi-rtk/releases/download/{}/{}".format(tag, archive),
+                  "url": "https://github.com/kusamatovv/rpi-rtk/releases/download/{}/{}".format(tag, archive),
                   "format": fmt,
                   "size": frag["size"],
                   "sha256": frag["sha256"],
@@ -236,7 +236,7 @@ jobs:
               "schema_version": 1,
               "name": "rpi-rtk",
               "version": version,
-              "repository": "https://github.com/Vildanio/rpi-rtk",
+              "repository": "https://github.com/kusamatovv/rpi-rtk",
               "tag": tag,
               "source_commit": commit,
               "sdk": {"version": "1.4.0", "plugin_abi": 4},

@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Silent rtk output compression for rpi: compresses finished bash output via rtk pipe filters (no tools, no command rewriting)"
-repository = "https://github.com/Vildanio/rpi-rtk"
+repository = "https://github.com/kusamatovv/rpi-rtk"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

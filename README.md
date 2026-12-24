@@ -87,14 +87,14 @@ the extension).
 Prebuilt (downloads the release archive for your platform):
 
 ```sh
-rpi install rpi-rtk --github Vildanio/rpi-rtk
+rpi install rpi-rtk --github kusamatovv/rpi-rtk
 ```
 
 From source (clone, then install from the local path; `--locked` uses the
 committed `Cargo.lock`):
 
 ```sh
-git clone https://github.com/Vildanio/rpi-rtk
+git clone https://github.com/kusamatovv/rpi-rtk
 cd rpi-rtk
 rpi install --path . --locked
 ```
