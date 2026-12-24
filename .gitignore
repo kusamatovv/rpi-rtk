@@ -1,1 +1,10 @@
 /target
+
+# Agents: symlinks to the shared rust-harness checkout (never commit the links)
+/.agents
+/.opencode
+/.pi
+/.rpi/sessions/
+/.rpi/.resource-lease
+/.rpi/native-packages.lock
+!.rpi/settings.json
