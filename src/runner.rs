@@ -496,7 +496,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let dir = std::env::temp_dir().join(format!(
-            "rpi-rtk-runner-test-{}-{seq}-{nanos}-{test_name}",
+            "rpi-rtk-kusamatovv-runner-test-{}-{seq}-{nanos}-{test_name}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).expect("create fake rtk dir");
@@ -708,7 +708,7 @@ mod tests {
     fn cwd_is_honoured() {
         let binary = write_fake_rtk("pwd", "#!/bin/sh\npwd\n");
         let dir =
-            std::env::temp_dir().join(format!("rpi-rtk-runner-test-{}-cwd", std::process::id()));
+            std::env::temp_dir().join(format!("rpi-rtk-kusamatovv-runner-test-{}-cwd", std::process::id()));
         fs::create_dir_all(&dir).expect("create cwd dir");
         let spec = RunSpec::new(vec!["pwd".to_string()])
             .with_binary(binary)

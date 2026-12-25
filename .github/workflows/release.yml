@@ -1,13 +1,13 @@
 name: Release
 
 # Prebuilt extension archives + rpi-extension.json release manifest.
-# Triggered per package tag: rpi-rtk-v<version> (e.g. rpi-rtk-v0.1.0).
+# Triggered per package tag: rpi-rtk-kusamatovv-v<version> (e.g. rpi-rtk-kusamatovv-v0.1.0).
 # Archives are uploaded first; the manifest is uploaded last (the host reads
 # it only once it is present and complete).
 
 on:
   push:
-    tags: ["rpi-rtk-v*"]
+    tags: ["rpi-rtk-kusamatovv-v*"]
 
 permissions:
   contents: read
@@ -60,7 +60,7 @@ jobs:
         run: |
           tag="$GITHUB_REF_NAME"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=${tag#rpi-rtk-v}" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#rpi-rtk-kusamatovv-v}" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust toolchain
         if: matrix.target != 'x86_64-unknown-linux-musl'
@@ -96,9 +96,9 @@ jobs:
           set -euo pipefail
           lib="target/$TARGET/release/$LIB_NAME"
           if [ "$FORMAT" = "zip" ]; then
-            archive="rpi-rtk-$VERSION-$TARGET.zip"
+            archive="rpi-rtk-kusamatovv-$VERSION-$TARGET.zip"
           else
-            archive="rpi-rtk-$VERSION-$TARGET.tar.gz"
+            archive="rpi-rtk-kusamatovv-$VERSION-$TARGET.tar.gz"
           fi
           rm -rf pkg
           mkdir -p pkg targets
@@ -136,7 +136,7 @@ jobs:
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rpi-rtk-${{ steps.version.outputs.version }}-${{ matrix.target }}
+          name: rpi-rtk-kusamatovv-${{ steps.version.outputs.version }}-${{ matrix.target }}
           path: |
             ${{ steps.package.outputs.archive }}
             targets/${{ matrix.target }}.json
@@ -161,7 +161,7 @@ jobs:
         run: |
           tag="$GITHUB_REF_NAME"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=${tag#rpi-rtk-v}" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#rpi-rtk-kusamatovv-v}" >> "$GITHUB_OUTPUT"
 
       - name: Resolve tagged commit
         id: source
@@ -216,7 +216,7 @@ jobs:
               frag = fragments[target]
               fmt = frag["format"]
               ext = "zip" if fmt == "zip" else "tar.gz"
-              archive = "rpi-rtk-{}-{}.{}".format(version, target, ext)
+              archive = "rpi-rtk-kusamatovv-{}-{}.{}".format(version, target, ext)
               assert glob.glob("artifacts/**/{}".format(archive), recursive=True), archive
               assert sha256_re.fullmatch(frag["sha256"]), frag
               assert sha256_re.fullmatch(frag["library"]["sha256"]), frag
@@ -234,7 +234,7 @@ jobs:
 
           manifest = {
               "schema_version": 1,
-              "name": "rpi-rtk",
+              "name": "rpi-rtk-kusamatovv",
               "version": version,
               "repository": "https://github.com/kusamatovv/rpi-rtk",
               "tag": tag,
@@ -252,7 +252,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: rpi-rtk ${{ steps.version.outputs.version }}
+          name: rpi-rtk-kusamatovv ${{ steps.version.outputs.version }}
           files: |
             artifacts/**/*.zip
             artifacts/**/*.tar.gz
@@ -276,4 +276,4 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" --json assets --jq '.assets[].name' | tee assets.txt
           grep -qx 'rpi-extension.json' assets.txt
-          test "$(grep -c '^rpi-rtk-' assets.txt)" -eq 6
+          test "$(grep -c '^rpi-rtk-kusamatovv-' assets.txt)" -eq 6

@@ -1,4 +1,4 @@
-# rpi-rtk
+# rpi-rtk-kusamatovv
 
 A silent [rpi](https://github.com/bigfish1913/pi-rust) native extension that
 compresses `bash` tool output with
@@ -65,7 +65,7 @@ never-worse rule above are conservative.
 
 Tracking issue: <https://github.com/bigfish1913/pi-rust/issues/783>
 ("Plugin ABI: allow ToolCall handlers to replace tool arguments"). When it
-lands, rpi-rtk will switch to pre-execution rewriting like the Claude Code
+lands, rpi-rtk-kusamatovv will switch to pre-execution rewriting like the Claude Code
 and Pi integrations.
 
 ## Requirements
@@ -87,7 +87,7 @@ the extension).
 Prebuilt (downloads the release archive for your platform):
 
 ```sh
-rpi install rpi-rtk --github kusamatovv/rpi-rtk
+rpi install rpi-rtk-kusamatovv --github kusamatovv/rpi-rtk
 ```
 
 From source (clone, then install from the local path; `--locked` uses the
@@ -95,7 +95,7 @@ committed `Cargo.lock`):
 
 ```sh
 git clone https://github.com/kusamatovv/rpi-rtk
-cd rpi-rtk
+cd rpi-rtk-kusamatovv
 rpi install --path . --locked
 ```
 
@@ -105,7 +105,7 @@ to call: run any session as usual.
 ## Uninstall
 
 ```sh
-rpi uninstall rpi-rtk
+rpi uninstall rpi-rtk-kusamatovv
 ```
 
 ## Behavior / permissions

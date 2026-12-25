@@ -922,7 +922,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let dir = std::env::temp_dir().join(format!(
-            "rpi-rtk-intercept-test-{}-{seq}-{nanos}-{test_name}",
+            "rpi-rtk-kusamatovv-intercept-test-{}-{seq}-{nanos}-{test_name}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("create fake rtk dir");

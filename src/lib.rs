@@ -1,4 +1,4 @@
-//! rpi-rtk: silent RTK output compression for rpi.
+//! rpi-rtk-kusamatovv: silent RTK output compression for rpi.
 //!
 //! This cdylib registers an optional host `declare` (priority 60,
 //! linux/macos/windows) and one `tool_result` transform
@@ -25,7 +25,7 @@
 
 /// Plugin name, used in the `declare` payload and tests.
 pub fn plugin_name() -> &'static str {
-    "rpi-rtk"
+    "rpi-rtk-kusamatovv"
 }
 
 /// Pure `rtk` subprocess runner (timeout, cancellation, output cap,
@@ -56,6 +56,6 @@ mod tests {
 
     #[test]
     fn plugin_name_is_rpi_rtk() {
-        assert_eq!(plugin_name(), "rpi-rtk");
+        assert_eq!(plugin_name(), "rpi-rtk-kusamatovv");
     }
 }

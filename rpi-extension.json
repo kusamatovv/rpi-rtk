@@ -1,5 +1,5 @@
 {
-  "name": "rpi-rtk",
+  "name": "rpi-rtk-kusamatovv",
   "description": "通过 RTK pipe 过滤器静默压缩 bash 工具输出后再交给模型，无需新工具，装好即忘。",
   "descriptionEn": "Silently compress bash tool output with RTK pipe filters before the model reads it; no new tools, install it and forget it.",
   "version": "0.2.1",
